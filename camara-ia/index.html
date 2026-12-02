@@ -71,19 +71,29 @@ function hide(){$("msg").classList.add("hide")}
 
 async function loadModel(){
   if(model)return;
-  show("Cargando modelo de IA…",false);
   await tf.ready();
   model=await cocoSsd.load({base:"mobilenet_v2"});
 }
 async function startCam(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    show("Este navegador no permite usar la cámara aquí. Abre el enlace directamente en Chrome o Safari (no dentro de WhatsApp, Instagram, etc.).",false);return;
+  }
   try{
-    await loadModel();
     if(stream)stream.getTracks().forEach(t=>t.stop());
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:960}},audio:false});
+    try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing},audio:false})}
+    catch(e){ if(e.name==="OverconstrainedError"||e.name==="NotFoundError"){stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false})}else throw e }
     v.srcObject=stream;await v.play();
-    mode="cam";img.style.display="none";v.style.display="";hide();loop();
+    mode="cam";img.style.display="none";v.style.display="";
+    show("Cargando modelo de IA…",false);
+    await loadModel();
+    hide();loop();
   }catch(e){
-    show("No se pudo usar la cámara ("+(e.name||"error")+"). Revisa el permiso del navegador o prueba con una foto.");
+    const n=e.name||"error";
+    let t="No se pudo abrir la cámara ("+n+").";
+    if(n==="NotAllowedError")t="Permiso de cámara denegado. Toca el candado junto a la dirección, permite la cámara y recarga la página.";
+    else if(n==="NotFoundError")t="No se encuentra ninguna cámara en este dispositivo.";
+    else if(n==="NotReadableError")t="La cámara está siendo usada por otra app. Ciérrala e inténtalo de nuevo.";
+    show(t+" También puedes probar con una foto.");
   }
 }
 function fit(w,h){c.width=w;c.height=h;stage.style.aspectRatio=w+"/"+h}
