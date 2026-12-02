@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Detector de objetos en vivo · Noemí Yuste</title>
+<style>
+:root{--bg:#070707;--panel:#0d0d0d;--line:#222;--txt:#f2f2f2;--mut:#8a8a8a;--ok:#35e06b}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:20px 14px 40px}
+h1{font-size:1.5rem;margin:6px 0 4px;text-align:center}
+.sub{color:var(--mut);font-size:.95rem;text-align:center;margin-bottom:16px;max-width:620px}
+.stage{position:relative;width:100%;max-width:820px;aspect-ratio:4/3;background:#000;border:1px solid var(--line);border-radius:18px;overflow:hidden}
+video,canvas,#img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#img{display:none}
+.mirror video,.mirror canvas{transform:scaleX(-1)}
+.msg{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;text-align:center;padding:20px;color:var(--mut);z-index:3;background:rgba(0,0,0,.72)}
+.msg.hide{display:none}
+button,label.btn{background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:99px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.main{background:var(--ok);color:#04130a;border-color:var(--ok);font-weight:700}
+button:hover,label.btn:hover{border-color:#555}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;margin-top:14px;max-width:820px}
+.bar .sl{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:.9rem}
+input[type=range]{accent-color:var(--ok)}
+.hud{position:absolute;left:10px;top:10px;z-index:2;display:flex;gap:8px}
+.hud span{background:rgba(0,0,0,.65);border:1px solid #333;border-radius:99px;padding:4px 10px;font-size:.8rem}
+.list{width:100%;max-width:820px;margin-top:16px;display:grid;gap:8px}
+.row{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.row .t{display:flex;justify-content:space-between;font-size:.95rem;margin-bottom:6px}
+.row .b{height:6px;border-radius:9px;background:#1b1b1b;overflow:hidden}
+.row .b i{display:block;height:100%;background:var(--ok);transition:width .2s}
+.foot{color:var(--mut);font-size:.8rem;margin-top:22px;text-align:center}
+</style>
+</head>
+<body>
+<h1>Detector de objetos en vivo</h1>
+<p class="sub">La cámara reconoce varios objetos a la vez y marca cada uno con su porcentaje de confianza. Todo se procesa en tu dispositivo: no se envía ninguna imagen.</p>
+
+<div class="stage" id="stage">
+  <video id="v" autoplay playsinline muted></video>
+  <img id="img" alt="">
+  <canvas id="c"></canvas>
+  <div class="hud"><span id="fps">– FPS</span><span id="cnt">0 objetos</span></div>
+  <div class="msg" id="msg">
+    <div id="msgt">Pulsa para activar la cámara</div>
+    <button class="main" id="start">Activar cámara</button>
+  </div>
+</div>
+
+<div class="bar">
+  <button id="flip">Cambiar cámara</button>
+  <button id="mir">Espejo</button>
+  <label class="btn">Probar con una foto<input type="file" id="file" accept="image/*" hidden></label>
+  <span class="sl">Mínimo <input type="range" id="th" min="20" max="90" value="50"> <b id="thv">50%</b></span>
+</div>
+
+<div class="list" id="list"></div>
+<p class="foot">Modelo COCO-SSD (TensorFlow.js) · reconoce 80 tipos de objetos · Noemí Yuste</p>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script>
+const ES={person:"persona",bicycle:"bicicleta",car:"coche",motorcycle:"moto",airplane:"avión",bus:"autobús",train:"tren",truck:"camión",boat:"barco","traffic light":"semáforo","fire hydrant":"boca de incendios","stop sign":"señal de stop","parking meter":"parquímetro",bench:"banco",bird:"pájaro",cat:"gato",dog:"perro",horse:"caballo",sheep:"oveja",cow:"vaca",elephant:"elefante",bear:"oso",zebra:"cebra",giraffe:"jirafa",backpack:"mochila",umbrella:"paraguas",handbag:"bolso",tie:"corbata",suitcase:"maleta",frisbee:"frisbi",skis:"esquís",snowboard:"snowboard","sports ball":"pelota",kite:"cometa","baseball bat":"bate","baseball glove":"guante de béisbol",skateboard:"monopatín",surfboard:"tabla de surf","tennis racket":"raqueta",bottle:"botella","wine glass":"copa de vino",cup:"taza",fork:"tenedor",knife:"cuchillo",spoon:"cuchara",bowl:"bol",banana:"plátano",apple:"manzana",sandwich:"sándwich",orange:"naranja",broccoli:"brócoli",carrot:"zanahoria","hot dog":"perrito caliente",pizza:"pizza",donut:"dónut",cake:"tarta",chair:"silla",couch:"sofá","potted plant":"planta",bed:"cama","dining table":"mesa",toilet:"inodoro",tv:"televisor",laptop:"portátil",mouse:"ratón",remote:"mando",keyboard:"teclado","cell phone":"móvil",microwave:"microondas",oven:"horno",toaster:"tostadora",sink:"fregadero",refrigerator:"nevera",book:"libro",clock:"reloj",vase:"jarrón",scissors:"tijeras","teddy bear":"peluche","hair drier":"secador",toothbrush:"cepillo de dientes"};
+const $=id=>document.getElementById(id);
+const v=$("v"),c=$("c"),ctx=c.getContext("2d"),img=$("img"),stage=$("stage");
+let model=null,stream=null,facing="environment",mode="cam",th=.5,last=performance.now(),fps=0,still=null;
+
+function color(s){let h=0;for(const ch of s)h=(h*31+ch.charCodeAt(0))%360;return `hsl(${h} 90% 58%)`}
+function show(t,btn=true){$("msgt").textContent=t;$("start").style.display=btn?"":"none";$("msg").classList.remove("hide")}
+function hide(){$("msg").classList.add("hide")}
+
+async function loadModel(){
+  if(model)return;
+  show("Cargando modelo de IA…",false);
+  await tf.ready();
+  model=await cocoSsd.load({base:"mobilenet_v2"});
+}
+async function startCam(){
+  try{
+    await loadModel();
+    if(stream)stream.getTracks().forEach(t=>t.stop());
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:960}},audio:false});
+    v.srcObject=stream;await v.play();
+    mode="cam";img.style.display="none";v.style.display="";hide();loop();
+  }catch(e){
+    show("No se pudo usar la cámara ("+(e.name||"error")+"). Revisa el permiso del navegador o prueba con una foto.");
+  }
+}
+function fit(w,h){c.width=w;c.height=h;stage.style.aspectRatio=w+"/"+h}
+function draw(src,w,h,preds){
+  ctx.clearRect(0,0,w,h);
+  const lw=Math.max(2,w/320),fs=Math.max(13,w/42);
+  ctx.font=`600 ${fs}px system-ui,sans-serif`;ctx.lineWidth=lw;
+  const rows=[];
+  preds.filter(p=>p.score>=th).forEach(p=>{
+    const [x,y,bw,bh]=p.bbox,n=ES[p.class]||p.class,pc=Math.round(p.score*100),col=color(p.class);
+    ctx.strokeStyle=col;ctx.strokeRect(x,y,bw,bh);
+    const t=`${n} ${pc}%`,tw=ctx.measureText(t).width+12,th2=fs+8,ty=y-th2<0?y:y-th2;
+    ctx.fillStyle=col;ctx.fillRect(x,ty,tw,th2);
+    ctx.fillStyle="#000";ctx.textBaseline="middle";ctx.fillText(t,x+6,ty+th2/2+1);
+    rows.push({n,pc,col});
+  });
+  $("cnt").textContent=rows.length+(rows.length==1?" objeto":" objetos");
+  $("list").innerHTML=rows.sort((a,b)=>b.pc-a.pc).map(r=>`<div class="row"><div class="t"><span>${r.n}</span><b>${r.pc}%</b></div><div class="b"><i style="width:${r.pc}%;background:${r.col}"></i></div></div>`).join("");
+}
+async function loop(){
+  if(mode!=="cam"||!model)return;
+  if(v.readyState>=2&&v.videoWidth){
+    if(c.width!==v.videoWidth)fit(v.videoWidth,v.videoHeight);
+    const p=await model.detect(v,20);
+    draw(v,c.width,c.height,p);
+    const n=performance.now();fps=fps*.8+(1000/(n-last))*.2;last=n;$("fps").textContent=Math.round(fps)+" FPS";
+  }
+  requestAnimationFrame(loop);
+}
+async function detectStill(){
+  if(!still)return;
+  const p=await model.detect(img,20);
+  fit(img.naturalWidth,img.naturalHeight);draw(img,c.width,c.height,p);$("fps").textContent="foto";
+}
+$("start").onclick=startCam;
+$("flip").onclick=()=>{facing=facing==="user"?"environment":"user";startCam()};
+$("mir").onclick=()=>stage.classList.toggle("mirror");
+$("th").oninput=e=>{th=e.target.value/100;$("thv").textContent=e.target.value+"%";if(mode==="img")detectStill()};
+$("file").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  await loadModel();hide();
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  mode="img";stage.classList.remove("mirror");v.style.display="none";
+  img.onload=()=>{still=img;detectStill()};img.style.display="block";img.src=URL.createObjectURL(f);
+};
+</script>
+</body>
+</html>
