@@ -60,7 +60,7 @@ input[type=range]{accent-color:var(--ok)}
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 <script>
-const ES={person:"persona",bicycle:"bicicleta",car:"coche",motorcycle:"moto",airplane:"avión",bus:"autobús",train:"tren",truck:"camión",boat:"barco","traffic light":"semáforo","fire hydrant":"boca de incendios","stop sign":"señal de stop","parking meter":"parquímetro",bench:"banco",bird:"pájaro",cat:"gato",dog:"perro",horse:"caballo",sheep:"oveja",cow:"vaca",elephant:"elefante",bear:"oso",zebra:"cebra",giraffe:"jirafa",backpack:"mochila",umbrella:"paraguas",handbag:"bolso",tie:"corbata",suitcase:"maleta",frisbee:"frisbi",skis:"esquís",snowboard:"snowboard","sports ball":"pelota",kite:"cometa","baseball bat":"bate","baseball glove":"guante de béisbol",skateboard:"monopatín",surfboard:"tabla de surf","tennis racket":"raqueta",bottle:"botella","wine glass":"copa de vino",cup:"taza",fork:"tenedor",knife:"cuchillo",spoon:"cuchara",bowl:"bol",banana:"plátano",apple:"manzana",sandwich:"sándwich",orange:"naranja",broccoli:"brócoli",carrot:"zanahoria","hot dog":"perrito caliente",pizza:"pizza",donut:"dónut",cake:"tarta",chair:"silla",couch:"sofá","potted plant":"planta",bed:"cama","dining table":"mesa",toilet:"inodoro",tv:"televisor",laptop:"portátil",mouse:"ratón",remote:"mando",keyboard:"teclado","cell phone":"móvil",microwave:"microondas",oven:"horno",toaster:"tostadora",sink:"fregadero",refrigerator:"nevera",book:"libro",clock:"reloj",vase:"jarrón",scissors:"tijeras","teddy bear":"peluche","hair drier":"secador",toothbrush:"cepillo de dientes"};
+const ES={person:"persona",bicycle:"bicicleta",car:"coche",motorcycle:"moto",airplane:"avión",bus:"autobús",train:"tren",truck:"camión",boat:"barco","traffic light":"semáforo","fire hydrant":"boca de incendios","stop sign":"señal de stop","parking meter":"parquímetro",bench:"banco",bird:"pájaro",cat:"gato",dog:"perro",horse:"caballo",sheep:"oveja",cow:"vaca",elephant:"elefante",bear:"oso",zebra:"cebra",giraffe:"jirafa",backpack:"mochila",umbrella:"paraguas",handbag:"bolso",tie:"corbata",suitcase:"maleta",frisbee:"frisbi",skis:"esquís",snowboard:"snowboard","sports ball":"pelota",kite:"cometa","baseball bat":"bate","baseball glove":"guante de béisbol",skateboard:"monopatín",surfboard:"tabla de surf","tennis racket":"raqueta",bottle:"botella","wine glass":"copa de vino",cup:"taza",fork:"tenedor",knife:"cuchillo",spoon:"cuchara",bowl:"bol",banana:"plátano",apple:"manzana",sandwich:"sándwich",orange:"naranja",broccoli:"brócoli",carrot:"zanahoria","hot dog":"perrito caliente",pizza:"pizza",donut:"dónut",cake:"tarta",chair:"silla",couch:"sofá","potted plant":"planta",bed:"cama","dining table":"mesa",toilet:"inodoro",tv:"pantalla / monitor",laptop:"portátil",mouse:"ratón",remote:"mando",keyboard:"teclado","cell phone":"móvil",microwave:"microondas",oven:"horno",toaster:"tostadora",sink:"fregadero",refrigerator:"nevera",book:"libro",clock:"reloj",vase:"jarrón",scissors:"tijeras","teddy bear":"peluche","hair drier":"secador",toothbrush:"cepillo de dientes"};
 const $=id=>document.getElementById(id);
 const v=$("v"),c=$("c"),ctx=c.getContext("2d"),img=$("img"),stage=$("stage");
 let model=null,stream=null,facing="environment",mode="cam",th=.5,last=performance.now(),fps=0,still=null;
@@ -97,36 +97,61 @@ async function startCam(){
   }
 }
 function fit(w,h){c.width=w;c.height=h;stage.style.aspectRatio=w+"/"+h}
-function draw(src,w,h,preds){
+let tracks=[],nid=1,lastList=0;
+function iou(a,b){const x1=Math.max(a[0],b[0]),y1=Math.max(a[1],b[1]),x2=Math.min(a[0]+a[2],b[0]+b[2]),y2=Math.min(a[1]+a[3],b[1]+b[3]);const i=Math.max(0,x2-x1)*Math.max(0,y2-y1);return i/(a[2]*a[3]+b[2]*b[3]-i+1e-6)}
+function track(dets,smooth){
+  // dets con score>=0.30; se suavizan posición y porcentaje para que no parpadee
+  dets.sort((a,b)=>b.score-a.score);
+  tracks.forEach(t=>t.seen=false);
+  dets.forEach(d=>{
+    let best=null,bi=.3;
+    tracks.forEach(t=>{if(!t.seen&&t.cls===d.class){const i=iou(t.box,d.bbox);if(i>bi){bi=i;best=t}}});
+    if(best){const k=smooth?.45:1;best.box=best.box.map((v,i)=>v+(d.bbox[i]-v)*k);best.score=best.score*(smooth?.6:0)+d.score*(smooth?.4:1);best.hits++;best.miss=0;best.seen=true}
+    else tracks.push({id:nid++,cls:d.class,box:d.bbox.slice(),score:d.score,hits:1,miss:0,seen:true,vis:false});
+  });
+  tracks.forEach(t=>{if(!t.seen)t.miss++});
+  tracks=tracks.filter(t=>t.miss<=(smooth?8:0));
+  tracks.forEach(t=>{ // histéresis: aparece al superar el umbral y no desaparece hasta bajar 10 puntos
+    const need=smooth?2:1;
+    if(t.hits>=need&&t.score>=th)t.vis=true; else if(t.score<th-.1||t.miss>8)t.vis=false;
+  });
+}
+function draw(w,h,force){
   ctx.clearRect(0,0,w,h);
   const lw=Math.max(2,w/320),fs=Math.max(13,w/42);
   ctx.font=`600 ${fs}px system-ui,sans-serif`;ctx.lineWidth=lw;
   const rows=[];
-  preds.filter(p=>p.score>=th).forEach(p=>{
-    const [x,y,bw,bh]=p.bbox,n=ES[p.class]||p.class,pc=Math.round(p.score*100),col=color(p.class);
+  tracks.filter(t=>t.vis).forEach(t=>{
+    const [x,y,bw,bh]=t.box,n=ES[t.cls]||t.cls,pc=Math.round(t.score*100),col=color(t.cls);
+    ctx.globalAlpha=t.miss?Math.max(.35,1-t.miss*.15):1;
     ctx.strokeStyle=col;ctx.strokeRect(x,y,bw,bh);
-    const t=`${n} ${pc}%`,tw=ctx.measureText(t).width+12,th2=fs+8,ty=y-th2<0?y:y-th2;
+    const s=`${n} ${pc}%`,tw=ctx.measureText(s).width+12,th2=fs+8,ty=y-th2<0?y:y-th2;
     ctx.fillStyle=col;ctx.fillRect(x,ty,tw,th2);
-    ctx.fillStyle="#000";ctx.textBaseline="middle";ctx.fillText(t,x+6,ty+th2/2+1);
+    ctx.fillStyle="#000";ctx.textBaseline="middle";ctx.fillText(s,x+6,ty+th2/2+1);
+    ctx.globalAlpha=1;
     rows.push({n,pc,col});
   });
-  $("cnt").textContent=rows.length+(rows.length==1?" objeto":" objetos");
-  $("list").innerHTML=rows.sort((a,b)=>b.pc-a.pc).map(r=>`<div class="row"><div class="t"><span>${r.n}</span><b>${r.pc}%</b></div><div class="b"><i style="width:${r.pc}%;background:${r.col}"></i></div></div>`).join("");
+  const now=performance.now();
+  if(force||now-lastList>350){ // la lista se refresca poco para que no parpadee
+    lastList=now;
+    $("cnt").textContent=rows.length+(rows.length==1?" objeto":" objetos");
+    $("list").innerHTML=rows.sort((a,b)=>b.pc-a.pc).map(r=>`<div class="row"><div class="t"><span>${r.n}</span><b>${r.pc}%</b></div><div class="b"><i style="width:${r.pc}%;background:${r.col}"></i></div></div>`).join("");
+  }
 }
 async function loop(){
   if(mode!=="cam"||!model)return;
   if(v.readyState>=2&&v.videoWidth){
     if(c.width!==v.videoWidth)fit(v.videoWidth,v.videoHeight);
-    const p=await model.detect(v,20);
-    draw(v,c.width,c.height,p);
+    const p=await model.detect(v,25,.3);
+    track(p,true);draw(c.width,c.height);
     const n=performance.now();fps=fps*.8+(1000/(n-last))*.2;last=n;$("fps").textContent=Math.round(fps)+" FPS";
   }
-  requestAnimationFrame(loop);
+  setTimeout(()=>requestAnimationFrame(loop),30); // pausa corta para que la página responda
 }
 async function detectStill(){
   if(!still)return;
-  const p=await model.detect(img,20);
-  fit(img.naturalWidth,img.naturalHeight);draw(img,c.width,c.height,p);$("fps").textContent="foto";
+  const p=await model.detect(img,25,.3);
+  fit(img.naturalWidth,img.naturalHeight);tracks=[];track(p,false);draw(c.width,c.height,true);$("fps").textContent="foto";
 }
 $("start").onclick=startCam;
 $("flip").onclick=()=>{facing=facing==="user"?"environment":"user";startCam()};
